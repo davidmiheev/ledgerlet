@@ -78,32 +78,10 @@ fn write_chain_atomically(path: &Path, chain: &[Block]) -> Result<(), StorageErr
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let existing_permissions = fs::metadata(path)
-        .ok()
-        .map(|metadata| metadata.permissions());
     let mut temporary = NamedTempFile::new_in(parent)?;
     temporary.write_all(&encoded)?;
     temporary.as_file().sync_all()?;
     temporary.persist(path).map_err(std::io::Error::from)?;
-
-    if let Some(permissions) = existing_permissions {
-        fs::set_permissions(path, permissions)?;
-    } else {
-        set_new_chain_permissions(path)?;
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn set_new_chain_permissions(path: &Path) -> Result<(), StorageError> {
-    use std::os::unix::fs::PermissionsExt;
-
-    fs::set_permissions(path, fs::Permissions::from_mode(0o644))?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn set_new_chain_permissions(_path: &Path) -> Result<(), StorageError> {
     Ok(())
 }
 
@@ -236,30 +214,5 @@ mod tests {
             .is_symlink());
         assert_eq!(load_chain(&target).unwrap().len(), 3);
         assert_eq!(load_chain(&link).unwrap().len(), 3);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn saves_preserve_existing_permissions_and_make_new_chains_readable() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let directory = tempfile::tempdir().unwrap();
-        let existing = directory.path().join("existing-chain.json");
-        save_chain(&existing, &chain(2)).unwrap();
-        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o640)).unwrap();
-
-        save_chain(&existing, &chain(3)).unwrap();
-
-        assert_eq!(
-            std::fs::metadata(&existing).unwrap().permissions().mode() & 0o777,
-            0o640
-        );
-
-        let new_chain = directory.path().join("new-chain.json");
-        save_chain(&new_chain, &chain(1)).unwrap();
-        assert_eq!(
-            std::fs::metadata(&new_chain).unwrap().permissions().mode() & 0o777,
-            0o644
-        );
     }
 }
