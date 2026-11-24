@@ -34,7 +34,11 @@ impl LedgerState {
         }
         let mut state = Self::new();
         for account in &block.initial_accounts {
-            if state.accounts.insert(account.public_key, account.clone()).is_some() {
+            if state
+                .accounts
+                .insert(account.public_key, account.clone())
+                .is_some()
+            {
                 return Err(StateTransitionError::DuplicateInitialAccount);
             }
         }

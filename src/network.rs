@@ -7,7 +7,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
 
 use crate::consensus::{validate_consensus_with_min_difficulty, ConsensusError};
-use crate::storage::{load_chain, save_chain, StorageError};
+use crate::storage::{load_chain, save_chain_if_tip_matches, StorageError};
 use crate::types::Block;
 
 pub const MAX_CHAIN_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
@@ -104,7 +104,7 @@ pub async fn synchronize_chain(
     let path = chain_path.as_ref();
 
     if !path.exists() {
-        save_chain(path, &peer_chain)?;
+        save_chain_if_tip_matches(path, &peer_chain, None)?;
         return Ok(peer_chain.len());
     }
 
@@ -115,7 +115,8 @@ pub async fn synchronize_chain(
     }
 
     if peer_chain.len() > local_chain.len() {
-        save_chain(path, &peer_chain)?;
+        let expected_tip = local_chain.last().map(Block::hash);
+        save_chain_if_tip_matches(path, &peer_chain, expected_tip)?;
         return Ok(peer_chain.len());
     }
     Ok(local_chain.len())
@@ -127,6 +128,7 @@ mod tests {
 
     use super::*;
     use crate::consensus::{mine_block, mine_genesis};
+    use crate::storage::save_chain;
 
     fn chain(length: usize) -> Vec<Block> {
         chain_with_seed(length, 1)

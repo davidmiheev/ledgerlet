@@ -20,5 +20,5 @@ pub use hashing::{
 pub use merkle::{merkle_root, validate_merkle_roots, MerkleRootError};
 pub use network::{fetch_chain, serve_chain, serve_static_chain, synchronize_chain, NetworkError};
 pub use state::{LedgerState, StateTransitionError};
-pub use storage::{load_chain, save_chain, StorageError};
+pub use storage::{load_chain, save_chain, save_chain_if_tip_matches, StorageError};
 pub use types::{Account, Block, BlockHeader, Hash, PublicKeyBytes, SignatureBytes, Transaction};

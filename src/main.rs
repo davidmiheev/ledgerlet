@@ -3,8 +3,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::{Parser, Subcommand};
 use ledgerlet::{
-    load_chain, mine_block, mine_genesis, save_chain, serve_chain, synchronize_chain,
-    validate_consensus,
+    load_chain, mine_block, mine_genesis, save_chain, save_chain_if_tip_matches, serve_chain,
+    synchronize_chain, validate_consensus,
 };
 
 #[derive(Parser)]
@@ -21,6 +21,8 @@ enum Command {
         chain: PathBuf,
         #[arg(long, default_value_t = 8)]
         difficulty: u8,
+        #[arg(long)]
+        force: bool,
     },
     Mine {
         #[arg(long, default_value = "chain.json")]
@@ -61,9 +63,28 @@ fn unix_timestamp() -> u64 {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     match cli.command {
-        Command::Init { chain, difficulty } => {
+        Command::Init {
+            chain,
+            difficulty,
+            force,
+        } => {
+            if chain.exists() && !force {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    format!(
+                        "chain {} already exists; pass --force to replace it",
+                        chain.display()
+                    ),
+                )
+                .into());
+            }
             let genesis = mine_genesis(unix_timestamp(), difficulty);
-            save_chain(&chain, std::slice::from_ref(&genesis))?;
+            let chain_slice = std::slice::from_ref(&genesis);
+            if force {
+                save_chain(&chain, chain_slice)?;
+            } else {
+                save_chain_if_tip_matches(&chain, chain_slice, None)?;
+            }
             println!(
                 "initialized {} with genesis hash {}",
                 chain.display(),
@@ -76,6 +97,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             difficulty,
         } => {
             let mut blocks = load_chain(&chain)?;
+            let expected_tip = blocks.last().map(|block| block.hash());
             for _ in 0..count {
                 let previous = blocks.last().expect("loaded chains are non-empty").clone();
                 let block = mine_block(&previous, Vec::new(), unix_timestamp(), difficulty);
@@ -86,7 +108,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 );
                 blocks.push(block);
             }
-            save_chain(&chain, &blocks)?;
+            save_chain_if_tip_matches(&chain, &blocks, expected_tip)?;
         }
         Command::Validate { chain } => {
             let blocks = load_chain(&chain)?;

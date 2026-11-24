@@ -121,7 +121,9 @@ pub fn validate_consensus_with_min_difficulty(
 }
 
 fn validate_initial_account_commitments(chain: &[Block]) -> Result<(), ConsensusError> {
-    let genesis = chain.first().expect("linkage validation rejects empty chains");
+    let genesis = chain
+        .first()
+        .expect("linkage validation rejects empty chains");
     if genesis.header.accounts_root != initial_accounts_root(&genesis.initial_accounts) {
         return Err(ConsensusError::IncorrectInitialAccountsRoot);
     }
