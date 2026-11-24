@@ -8,15 +8,15 @@ An account ledger with SHA-256 hash-linked blocks, a Merkle root per block, ed25
 
 ## Milestones
 
-- [ ] Define `Account`, `Transaction`, `Block` and `BlockHeader` types with serde encoding.
-- [ ] Hash blocks with SHA-256 and link each header to its parent.
-- [ ] Compute a Merkle root over each block's transactions.
-- [ ] Sign transactions with ed25519 and verify signatures and nonces.
-- [ ] Write the state transition function: apply a block to the ledger and reject invalid ones.
-- [ ] Add the longest-chain rule and a small proof of work.
-- [ ] Build the CLI node that mines blocks and keeps the chain on disk.
-- [ ] Add a second node that syncs the chain from the first over TCP.
-- [ ] Tamper test: edit an old block and confirm the other node rejects the chain.
+- [x] Define `Account`, `Transaction`, `Block` and `BlockHeader` types with serde encoding.
+- [x] Hash blocks with SHA-256 and link each header to its parent.
+- [x] Compute a Merkle root over each block's transactions.
+- [x] Sign transactions with ed25519 and verify signatures and nonces.
+- [x] Write the state transition function: apply a block to the ledger and reject invalid ones.
+- [x] Add the longest-chain rule and a small proof of work.
+- [x] Build the CLI node that mines blocks and keeps the chain on disk.
+- [x] Add a second node that syncs the chain from the first over TCP.
+- [x] Tamper test: edit an old block and confirm the other node rejects the chain.
 
 ## Done when
 
