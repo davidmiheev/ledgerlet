@@ -35,6 +35,7 @@ pub struct BlockHeader {
     pub index: u64,
     pub previous_hash: Hash,
     pub merkle_root: Hash,
+    pub accounts_root: Hash,
     pub timestamp: u64,
     pub nonce: u64,
     pub difficulty: u8,
@@ -44,6 +45,7 @@ pub struct BlockHeader {
 pub struct Block {
     pub header: BlockHeader,
     pub transactions: Vec<Transaction>,
+    pub initial_accounts: Vec<Account>,
 }
 
 impl Block {
@@ -53,11 +55,13 @@ impl Block {
                 index: 0,
                 previous_hash: [0; 32],
                 merkle_root: [0; 32],
+                accounts_root: [0; 32],
                 timestamp,
                 nonce: 0,
                 difficulty,
             },
             transactions: Vec::new(),
+            initial_accounts: Vec::new(),
         }
     }
 }

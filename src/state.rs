@@ -28,6 +28,24 @@ impl LedgerState {
         self.accounts.get(public_key)
     }
 
+    pub fn from_genesis(block: &Block) -> Result<Self, StateTransitionError> {
+        if block.header.index != 0 {
+            return Err(StateTransitionError::MissingGenesis);
+        }
+        let mut state = Self::new();
+        for account in &block.initial_accounts {
+            if state.accounts.insert(account.public_key, account.clone()).is_some() {
+                return Err(StateTransitionError::DuplicateInitialAccount);
+            }
+        }
+        Ok(state)
+    }
+
+    pub fn validate_chain(chain: &[Block]) -> Result<Self, StateTransitionError> {
+        let genesis = chain.first().ok_or(StateTransitionError::MissingGenesis)?;
+        Self::from_genesis(genesis)?.apply_chain(chain)
+    }
+
     pub fn apply_block(&self, block: &Block) -> Result<Self, StateTransitionError> {
         if block.header.merkle_root != merkle_root(&block.transactions) {
             return Err(StateTransitionError::MerkleRoot(
@@ -122,6 +140,10 @@ pub enum StateTransitionError {
     NonceOverflow,
     #[error("account balance overflow")]
     BalanceOverflow,
+    #[error("chain does not start with a genesis block")]
+    MissingGenesis,
+    #[error("genesis contains the same account twice")]
+    DuplicateInitialAccount,
 }
 
 #[cfg(test)]

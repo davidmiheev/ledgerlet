@@ -2,7 +2,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
-use crate::types::{Block, BlockHeader, Hash, Transaction};
+use crate::types::{Account, Block, BlockHeader, Hash, Transaction};
 
 pub fn sha256(bytes: &[u8]) -> Hash {
     let digest = Sha256::digest(bytes);
@@ -18,6 +18,18 @@ pub fn hash_serde<T: Serialize>(value: &T) -> Hash {
 
 pub fn hash_transaction(transaction: &Transaction) -> Hash {
     hash_serde(transaction)
+}
+
+pub fn initial_accounts_root(accounts: &[Account]) -> Hash {
+    if accounts.is_empty() {
+        return [0; 32];
+    }
+    let mut canonical = accounts.to_vec();
+    canonical.sort_by_key(|account| account.public_key);
+    let encoded = serde_json::to_vec(&canonical).expect("accounts must serialize");
+    let mut preimage = b"ledgerlet:initial-accounts:".to_vec();
+    preimage.extend_from_slice(&encoded);
+    sha256(&preimage)
 }
 
 pub fn hash_header(header: &BlockHeader) -> Hash {
@@ -76,11 +88,13 @@ mod tests {
                 index: parent.header.index + 1,
                 previous_hash: parent.hash(),
                 merkle_root: [0; 32],
+                accounts_root: [0; 32],
                 timestamp: parent.header.timestamp + 1,
                 nonce: 0,
                 difficulty: parent.header.difficulty,
             },
             transactions: Vec::new(),
+            initial_accounts: Vec::new(),
         }
     }
 
