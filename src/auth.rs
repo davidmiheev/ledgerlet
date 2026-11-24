@@ -13,7 +13,12 @@ struct UnsignedTransaction<'a> {
 }
 
 impl Transaction {
-    pub fn signing_payload(from: &PublicKeyBytes, to: &PublicKeyBytes, amount: u64, nonce: u64) -> Vec<u8> {
+    pub fn signing_payload(
+        from: &PublicKeyBytes,
+        to: &PublicKeyBytes,
+        amount: u64,
+        nonce: u64,
+    ) -> Vec<u8> {
         serde_json::to_vec(&UnsignedTransaction {
             from,
             to,
@@ -27,12 +32,7 @@ impl Transaction {
         Self::signing_payload(&self.from, &self.to, self.amount, self.nonce)
     }
 
-    pub fn sign(
-        to: PublicKeyBytes,
-        amount: u64,
-        nonce: u64,
-        signing_key: &SigningKey,
-    ) -> Self {
+    pub fn sign(to: PublicKeyBytes, amount: u64, nonce: u64, signing_key: &SigningKey) -> Self {
         let from = signing_key.verifying_key().to_bytes();
         let payload = Self::signing_payload(&from, &to, amount, nonce);
         let signature = signing_key.sign(&payload);

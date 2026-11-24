@@ -14,6 +14,18 @@ pub fn meets_difficulty(hash: &Hash, difficulty: u8) -> bool {
     zero_bits >= difficulty as usize
 }
 
+pub fn mine_genesis(timestamp: u64, difficulty: u8) -> Block {
+    let mut block = Block::genesis(timestamp, difficulty);
+    while !meets_difficulty(&block.hash(), difficulty) {
+        block.header.nonce = block
+            .header
+            .nonce
+            .checked_add(1)
+            .expect("proof-of-work nonce overflowed");
+    }
+    block
+}
+
 pub fn mine_block(
     previous: &Block,
     transactions: Vec<Transaction>,
@@ -128,7 +140,8 @@ mod tests {
         let mut invalid_long = mined_chain(3, 0);
         invalid_long[2].header.previous_hash[0] ^= 1;
 
-        let selected = select_longest_valid_chain([short.as_slice(), invalid_long.as_slice()]).unwrap();
+        let selected =
+            select_longest_valid_chain([short.as_slice(), invalid_long.as_slice()]).unwrap();
         assert_eq!(selected.len(), 2);
     }
 }

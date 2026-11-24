@@ -62,7 +62,10 @@ mod tests {
     #[test]
     fn one_transaction_root_is_transaction_hash() {
         let transaction = transaction(1);
-        assert_eq!(merkle_root(&[transaction.clone()]), hash_transaction(&transaction));
+        assert_eq!(
+            merkle_root(&[transaction.clone()]),
+            hash_transaction(&transaction)
+        );
     }
 
     #[test]
