@@ -1,9 +1,11 @@
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use thiserror::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Semaphore;
 use tokio::time::timeout;
 
 use crate::consensus::{validate_consensus_with_min_difficulty, ConsensusError};
@@ -12,6 +14,7 @@ use crate::types::Block;
 
 pub const MAX_CHAIN_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
 pub const CHAIN_RESPONSE_TIMEOUT_SECONDS: u64 = 10;
+pub const MAX_CONCURRENT_RESPONSES: usize = 32;
 
 #[derive(Debug, Error)]
 pub enum NetworkError {
@@ -36,15 +39,20 @@ pub async fn serve_chain(
     chain_path: impl AsRef<Path>,
 ) -> Result<(), NetworkError> {
     let chain_path = chain_path.as_ref().to_path_buf();
+    let response_permits = Arc::new(Semaphore::new(MAX_CONCURRENT_RESPONSES));
     loop {
         let (socket, _) = listener.accept().await?;
+        let Ok(permit) = response_permits.clone().try_acquire_owned() else {
+            continue;
+        };
         let path = chain_path.clone();
         tokio::spawn(async move {
+            let _permit = permit;
             let encoded = load_chain(path)
                 .ok()
                 .and_then(|chain| serde_json::to_vec(&chain).ok());
             if let Some(encoded) = encoded {
-                write_response(socket, encoded).await;
+                let _ = timeout(response_write_timeout(), write_response(socket, encoded)).await;
             }
         });
     }
@@ -55,13 +63,22 @@ pub async fn serve_static_chain(
     chain: Vec<Block>,
 ) -> Result<(), NetworkError> {
     let encoded = serde_json::to_vec(&chain)?;
+    let response_permits = Arc::new(Semaphore::new(MAX_CONCURRENT_RESPONSES));
     loop {
         let (socket, _) = listener.accept().await?;
+        let Ok(permit) = response_permits.clone().try_acquire_owned() else {
+            continue;
+        };
         let encoded = encoded.clone();
         tokio::spawn(async move {
-            write_response(socket, encoded).await;
+            let _permit = permit;
+            let _ = timeout(response_write_timeout(), write_response(socket, encoded)).await;
         });
     }
+}
+
+fn response_write_timeout() -> Duration {
+    Duration::from_secs(CHAIN_RESPONSE_TIMEOUT_SECONDS)
 }
 
 async fn write_response(mut socket: TcpStream, encoded: Vec<u8>) {
