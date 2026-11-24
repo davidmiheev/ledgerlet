@@ -45,6 +45,8 @@ enum Command {
         chain: PathBuf,
         #[arg(long)]
         peer: String,
+        #[arg(long, default_value_t = 8)]
+        min_difficulty: u8,
     },
 }
 
@@ -100,10 +102,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let blocks = load_chain(&chain)?;
             let listener = tokio::net::TcpListener::bind(&listen).await?;
             println!("serving {} blocks on {}", blocks.len(), listen);
-            serve_chain(listener, blocks).await?;
+            serve_chain(listener, &chain).await?;
         }
-        Command::Sync { chain, peer } => {
-            let length = synchronize_chain(&peer, &chain).await?;
+        Command::Sync {
+            chain,
+            peer,
+            min_difficulty,
+        } => {
+            let length = synchronize_chain(&peer, &chain, min_difficulty).await?;
             println!("synchronized chain from {}: {} blocks", peer, length);
         }
     }

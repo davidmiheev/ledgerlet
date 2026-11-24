@@ -1,12 +1,17 @@
 use std::path::Path;
+use std::time::Duration;
 
 use thiserror::Error;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::time::timeout;
 
-use crate::consensus::{select_longest_valid_chain, validate_consensus, ConsensusError};
+use crate::consensus::{validate_consensus_with_min_difficulty, ConsensusError};
 use crate::storage::{load_chain, save_chain, StorageError};
 use crate::types::Block;
+
+pub const MAX_CHAIN_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
+pub const CHAIN_RESPONSE_TIMEOUT_SECONDS: u64 = 10;
 
 #[derive(Debug, Error)]
 pub enum NetworkError {
@@ -18,31 +23,84 @@ pub enum NetworkError {
     Consensus(#[from] ConsensusError),
     #[error("local chain error: {0}")]
     Storage(#[from] StorageError),
+    #[error("peer chain response exceeded {limit} bytes")]
+    ResponseTooLarge { limit: u64 },
+    #[error("timed out waiting for peer chain response")]
+    ResponseTimeout,
+    #[error("peer chain belongs to a different genesis history")]
+    GenesisMismatch,
 }
 
-pub async fn serve_chain(listener: TcpListener, chain: Vec<Block>) -> Result<(), NetworkError> {
-    let encoded = serde_json::to_vec(&chain)?;
+pub async fn serve_chain(
+    listener: TcpListener,
+    chain_path: impl AsRef<Path>,
+) -> Result<(), NetworkError> {
+    let chain_path = chain_path.as_ref().to_path_buf();
     loop {
-        let (mut socket, _) = listener.accept().await?;
-        socket.write_all(&encoded).await?;
-        socket.shutdown().await?;
+        let (socket, _) = listener.accept().await?;
+        let path = chain_path.clone();
+        tokio::spawn(async move {
+            let encoded = load_chain(path)
+                .ok()
+                .and_then(|chain| serde_json::to_vec(&chain).ok());
+            if let Some(encoded) = encoded {
+                write_response(socket, encoded).await;
+            }
+        });
     }
 }
 
-pub async fn fetch_chain(address: &str) -> Result<Vec<Block>, NetworkError> {
-    let mut socket = TcpStream::connect(address).await?;
+pub async fn serve_static_chain(
+    listener: TcpListener,
+    chain: Vec<Block>,
+) -> Result<(), NetworkError> {
+    let encoded = serde_json::to_vec(&chain)?;
+    loop {
+        let (socket, _) = listener.accept().await?;
+        let encoded = encoded.clone();
+        tokio::spawn(async move {
+            write_response(socket, encoded).await;
+        });
+    }
+}
+
+async fn write_response(mut socket: TcpStream, encoded: Vec<u8>) {
+    if socket.write_all(&encoded).await.is_ok() {
+        let _ = socket.shutdown().await;
+    }
+}
+
+pub async fn fetch_chain(
+    address: &str,
+    minimum_difficulty: u8,
+) -> Result<Vec<Block>, NetworkError> {
+    let response_timeout = Duration::from_secs(CHAIN_RESPONSE_TIMEOUT_SECONDS);
+    let socket = timeout(response_timeout, TcpStream::connect(address))
+        .await
+        .map_err(|_| NetworkError::ResponseTimeout)??;
+
     let mut encoded = Vec::new();
-    socket.read_to_end(&mut encoded).await?;
+    let mut limited = socket.take(MAX_CHAIN_RESPONSE_BYTES + 1);
+    timeout(response_timeout, limited.read_to_end(&mut encoded))
+        .await
+        .map_err(|_| NetworkError::ResponseTimeout)??;
+    if encoded.len() as u64 > MAX_CHAIN_RESPONSE_BYTES {
+        return Err(NetworkError::ResponseTooLarge {
+            limit: MAX_CHAIN_RESPONSE_BYTES,
+        });
+    }
+
     let chain: Vec<Block> = serde_json::from_slice(&encoded)?;
-    validate_consensus(&chain)?;
+    validate_consensus_with_min_difficulty(&chain, minimum_difficulty)?;
     Ok(chain)
 }
 
 pub async fn synchronize_chain(
     peer_address: &str,
     chain_path: impl AsRef<Path>,
+    minimum_difficulty: u8,
 ) -> Result<usize, NetworkError> {
-    let peer_chain = fetch_chain(peer_address).await?;
+    let peer_chain = fetch_chain(peer_address, minimum_difficulty).await?;
     let path = chain_path.as_ref();
 
     if !path.exists() {
@@ -51,21 +109,31 @@ pub async fn synchronize_chain(
     }
 
     let local_chain = load_chain(path)?;
-    let selected = select_longest_valid_chain([local_chain.as_slice(), peer_chain.as_slice()])
-        .expect("both chains were validated");
-    if selected.len() == peer_chain.len() && selected.last() == peer_chain.last() {
-        save_chain(path, &peer_chain)?;
+    validate_consensus_with_min_difficulty(&local_chain, minimum_difficulty)?;
+    if local_chain.first().map(Block::hash) != peer_chain.first().map(Block::hash) {
+        return Err(NetworkError::GenesisMismatch);
     }
-    Ok(selected.len())
+
+    if peer_chain.len() > local_chain.len() {
+        save_chain(path, &peer_chain)?;
+        return Ok(peer_chain.len());
+    }
+    Ok(local_chain.len())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
     use crate::consensus::{mine_block, mine_genesis};
 
     fn chain(length: usize) -> Vec<Block> {
-        let mut blocks = vec![mine_genesis(1, 0)];
+        chain_with_seed(length, 1)
+    }
+
+    fn chain_with_seed(length: usize, seed: u64) -> Vec<Block> {
+        let mut blocks = vec![mine_genesis(seed, 0)];
         while blocks.len() < length {
             let previous = blocks.last().unwrap().clone();
             let timestamp = previous.header.timestamp + 1;
@@ -74,11 +142,20 @@ mod tests {
         blocks
     }
 
-    async fn spawn_server(chain: Vec<Block>) -> String {
+    async fn spawn_static_server(chain: Vec<Block>) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap().to_string();
         tokio::spawn(async move {
-            let _ = serve_chain(listener, chain).await;
+            let _ = serve_static_chain(listener, chain).await;
+        });
+        address
+    }
+
+    async fn spawn_file_server(path: PathBuf) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        tokio::spawn(async move {
+            let _ = serve_chain(listener, path).await;
         });
         address
     }
@@ -86,9 +163,9 @@ mod tests {
     #[tokio::test]
     async fn fetches_chain_over_tcp() {
         let expected = chain(2);
-        let address = spawn_server(expected.clone()).await;
+        let address = spawn_static_server(expected.clone()).await;
 
-        assert_eq!(fetch_chain(&address).await.unwrap(), expected);
+        assert_eq!(fetch_chain(&address, 0).await.unwrap(), expected);
     }
 
     #[tokio::test]
@@ -97,22 +174,22 @@ mod tests {
         let path = directory.path().join("chain.json");
         save_chain(&path, &chain(2)).unwrap();
         let peer_chain = chain(3);
-        let address = spawn_server(peer_chain).await;
+        let address = spawn_static_server(peer_chain).await;
 
-        let length = synchronize_chain(&address, &path).await.unwrap();
+        let length = synchronize_chain(&address, &path, 0).await.unwrap();
 
         assert_eq!(length, 3);
         assert_eq!(load_chain(&path).unwrap().len(), 3);
     }
 
     #[tokio::test]
-    async fn keeps_longer_local_chain() {
+    async fn keeps_longer_or_equal_local_chain() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("chain.json");
         save_chain(&path, &chain(3)).unwrap();
-        let address = spawn_server(chain(2)).await;
+        let address = spawn_static_server(chain(2)).await;
 
-        let length = synchronize_chain(&address, &path).await.unwrap();
+        let length = synchronize_chain(&address, &path, 0).await.unwrap();
 
         assert_eq!(length, 3);
         assert_eq!(load_chain(&path).unwrap().len(), 3);
@@ -122,11 +199,49 @@ mod tests {
     async fn rejects_tampered_chain_from_peer() {
         let mut tampered = chain(2);
         tampered[0].header.timestamp = 99;
-        let address = spawn_server(tampered).await;
+        let address = spawn_static_server(tampered).await;
 
         assert!(matches!(
-            fetch_chain(&address).await,
+            fetch_chain(&address, 0).await,
             Err(NetworkError::Consensus(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn rejects_chain_below_configured_difficulty() {
+        let address = spawn_static_server(chain(2)).await;
+
+        assert!(matches!(
+            fetch_chain(&address, 1).await,
+            Err(NetworkError::Consensus(
+                ConsensusError::BelowMinimumDifficulty { .. }
+            ))
+        ));
+    }
+
+    #[tokio::test]
+    async fn rejects_chain_from_unrelated_genesis_history() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("chain.json");
+        save_chain(&path, &chain_with_seed(2, 1)).unwrap();
+        let address = spawn_static_server(chain_with_seed(3, 2)).await;
+
+        assert!(matches!(
+            synchronize_chain(&address, &path, 0).await,
+            Err(NetworkError::GenesisMismatch)
+        ));
+        assert_eq!(load_chain(&path).unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn file_server_reads_updated_chain_for_each_connection() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("chain.json");
+        save_chain(&path, &chain(2)).unwrap();
+        let address = spawn_file_server(path.clone()).await;
+
+        assert_eq!(fetch_chain(&address, 0).await.unwrap().len(), 2);
+        save_chain(&path, &chain(3)).unwrap();
+        assert_eq!(fetch_chain(&address, 0).await.unwrap().len(), 3);
     }
 }

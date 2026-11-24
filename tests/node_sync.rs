@@ -1,5 +1,5 @@
 use ledgerlet::{
-    load_chain, mine_block, mine_genesis, serve_chain, synchronize_chain, NetworkError,
+    load_chain, mine_block, mine_genesis, serve_static_chain, synchronize_chain, NetworkError,
 };
 use tokio::net::TcpListener;
 
@@ -17,7 +17,7 @@ async fn spawn_node(chain: Vec<ledgerlet::Block>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();
     tokio::spawn(async move {
-        let _ = serve_chain(listener, chain).await;
+        let _ = serve_static_chain(listener, chain).await;
     });
     address
 }
@@ -29,7 +29,9 @@ async fn nodes_agree_and_tampering_with_old_block_is_rejected() {
     let node_two_path = directory.path().join("node-two-chain.json");
 
     let node_one = spawn_node(node_one_chain.clone()).await;
-    let length = synchronize_chain(&node_one, &node_two_path).await.unwrap();
+    let length = synchronize_chain(&node_one, &node_two_path, 0)
+        .await
+        .unwrap();
     assert_eq!(length, 3);
     assert_eq!(load_chain(&node_two_path).unwrap(), node_one_chain);
 
@@ -37,7 +39,7 @@ async fn nodes_agree_and_tampering_with_old_block_is_rejected() {
     tampered[1].header.timestamp += 1;
     let malicious_node = spawn_node(tampered).await;
 
-    let result = synchronize_chain(&malicious_node, &node_two_path).await;
+    let result = synchronize_chain(&malicious_node, &node_two_path, 0).await;
     assert!(matches!(result, Err(NetworkError::Consensus(_))));
     assert_eq!(load_chain(&node_two_path).unwrap().len(), 3);
 }
