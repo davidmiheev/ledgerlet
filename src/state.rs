@@ -45,6 +45,14 @@ impl LedgerState {
         Ok(next)
     }
 
+    pub fn apply_chain(&self, chain: &[Block]) -> Result<Self, StateTransitionError> {
+        let mut state = self.clone();
+        for block in chain {
+            state = state.apply_block(block)?;
+        }
+        Ok(state)
+    }
+
     fn apply_transaction(
         &mut self,
         transaction: &crate::types::Transaction,
@@ -163,6 +171,26 @@ mod tests {
 
         assert_eq!(next.account(&alice).unwrap().balance, 50);
         assert_eq!(next.account(&alice).unwrap().nonce, 2);
+    }
+
+    #[test]
+    fn applies_chain_in_order_and_rejects_out_of_order_nonce() {
+        let alice_key = signing_key(1);
+        let alice = alice_key.verifying_key().to_bytes();
+        let state = LedgerState::new().with_account(alice, 100);
+        let first = Transaction::sign([2; 32], 20, 0, &alice_key);
+        let second = Transaction::sign([3; 32], 30, 1, &alice_key);
+        let chain = vec![block_with(vec![first.clone()]), block_with(vec![second])];
+
+        let next = state.apply_chain(&chain).unwrap();
+        assert_eq!(next.account(&alice).unwrap().balance, 50);
+        assert_eq!(next.account(&alice).unwrap().nonce, 2);
+
+        let out_of_order = vec![chain[1].clone(), chain[0].clone()];
+        assert!(matches!(
+            state.apply_chain(&out_of_order),
+            Err(StateTransitionError::Nonce(_))
+        ));
     }
 
     #[test]
