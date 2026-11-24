@@ -65,6 +65,7 @@ fn with_chain_lock<T>(
     let lock_file = OpenOptions::new()
         .create(true)
         .write(true)
+        .truncate(false)
         .open(auxiliary_path(path, "lock"))?;
     lock_file.lock_exclusive()?;
     operation()
