@@ -2,7 +2,10 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::{Parser, Subcommand};
-use ledgerlet::{load_chain, mine_block, mine_genesis, save_chain, validate_consensus};
+use ledgerlet::{
+    load_chain, mine_block, mine_genesis, save_chain, serve_chain, synchronize_chain,
+    validate_consensus,
+};
 
 #[derive(Parser)]
 #[command(about = "Mine and inspect a small ledgerlet chain")]
@@ -31,6 +34,18 @@ enum Command {
         #[arg(long, default_value = "chain.json")]
         chain: PathBuf,
     },
+    Serve {
+        #[arg(long, default_value = "chain.json")]
+        chain: PathBuf,
+        #[arg(long, default_value = "127.0.0.1:9000")]
+        listen: String,
+    },
+    Sync {
+        #[arg(long, default_value = "chain.json")]
+        chain: PathBuf,
+        #[arg(long)]
+        peer: String,
+    },
 }
 
 fn unix_timestamp() -> u64 {
@@ -40,7 +55,8 @@ fn unix_timestamp() -> u64 {
         .as_secs()
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     match cli.command {
         Command::Init { chain, difficulty } => {
@@ -79,6 +95,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 blocks.len(),
                 hex::encode(tip.hash())
             );
+        }
+        Command::Serve { chain, listen } => {
+            let blocks = load_chain(&chain)?;
+            let listener = tokio::net::TcpListener::bind(&listen).await?;
+            println!("serving {} blocks on {}", blocks.len(), listen);
+            serve_chain(listener, blocks).await?;
+        }
+        Command::Sync { chain, peer } => {
+            let length = synchronize_chain(&peer, &chain).await?;
+            println!("synchronized chain from {}: {} blocks", peer, length);
         }
     }
     Ok(())
