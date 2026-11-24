@@ -8,20 +8,31 @@ pub fn merkle_root(transactions: &[Transaction]) -> Hash {
         return [0; 32];
     }
 
-    let mut level: Vec<Hash> = transactions.iter().map(hash_transaction).collect();
+    let mut level: Vec<Hash> = transactions
+        .iter()
+        .map(|transaction| {
+            let mut preimage = b"ledgerlet:leaf:".to_vec();
+            preimage.extend_from_slice(&hash_transaction(transaction));
+            sha256(&preimage)
+        })
+        .collect();
     while level.len() > 1 {
         let mut next = Vec::with_capacity(level.len().div_ceil(2));
         for pair in level.chunks(2) {
             let left = pair[0];
             let right = *pair.get(1).unwrap_or(&left);
-            let mut preimage = Vec::with_capacity(64);
+            let mut preimage = b"ledgerlet:node:".to_vec();
             preimage.extend_from_slice(&left);
             preimage.extend_from_slice(&right);
             next.push(sha256(&preimage));
         }
         level = next;
     }
-    level[0]
+
+    let mut preimage = b"ledgerlet:root:".to_vec();
+    preimage.extend_from_slice(&(transactions.len() as u64).to_be_bytes());
+    preimage.extend_from_slice(&level[0]);
+    sha256(&preimage)
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -60,12 +71,20 @@ mod tests {
     }
 
     #[test]
-    fn one_transaction_root_is_transaction_hash() {
+    fn one_transaction_root_is_domain_separated() {
         let transaction = transaction(1);
-        assert_eq!(
+        assert_ne!(
             merkle_root(std::slice::from_ref(&transaction)),
             hash_transaction(&transaction)
         );
+    }
+
+    #[test]
+    fn merkle_root_commitment_includes_transaction_count() {
+        let two = vec![transaction(1), transaction(2)];
+        let three = vec![transaction(1), transaction(2), transaction(2)];
+
+        assert_ne!(merkle_root(&two), merkle_root(&three));
     }
 
     #[test]
