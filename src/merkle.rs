@@ -63,7 +63,7 @@ mod tests {
     fn one_transaction_root_is_transaction_hash() {
         let transaction = transaction(1);
         assert_eq!(
-            merkle_root(&[transaction.clone()]),
+            merkle_root(std::slice::from_ref(&transaction)),
             hash_transaction(&transaction)
         );
     }

@@ -61,7 +61,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     match cli.command {
         Command::Init { chain, difficulty } => {
             let genesis = mine_genesis(unix_timestamp(), difficulty);
-            save_chain(&chain, &[genesis.clone()])?;
+            save_chain(&chain, std::slice::from_ref(&genesis))?;
             println!(
                 "initialized {} with genesis hash {}",
                 chain.display(),
