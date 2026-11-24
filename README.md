@@ -35,6 +35,21 @@ Two nodes agree on the chain, and editing an old block makes the other node reje
 
 - Keep the state transition function in its own pure module with no I/O. `zk-ledgerlet` reuses it as the proof target.
 
+## Run
+
+```sh
+cargo run -- init --chain node1.json --difficulty 8
+cargo run -- mine --chain node1.json --count 2 --difficulty 8
+cargo run -- serve --chain node1.json --listen 127.0.0.1:9000
+```
+
+In another shell:
+
+```sh
+cargo run -- sync --chain node2.json --peer 127.0.0.1:9000
+cargo run -- validate --chain node2.json
+```
+
 ## Plan
 
 See [PLAN.md](PLAN.md) for the milestones.
