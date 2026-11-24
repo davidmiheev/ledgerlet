@@ -1,8 +1,9 @@
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use fs2::FileExt;
+use tempfile::NamedTempFile;
 use thiserror::Error;
 
 use crate::consensus::{validate_consensus, ConsensusError};
@@ -22,9 +23,8 @@ pub enum StorageError {
 
 pub fn save_chain(path: impl AsRef<Path>, chain: &[Block]) -> Result<(), StorageError> {
     validate_consensus(chain)?;
-    with_chain_lock(path.as_ref(), || {
-        write_chain_atomically(path.as_ref(), chain)
-    })
+    let path = canonical_chain_path(path.as_ref());
+    with_chain_lock(&path, || write_chain_atomically(&path, chain))
 }
 
 pub fn save_chain_if_tip_matches(
@@ -32,13 +32,13 @@ pub fn save_chain_if_tip_matches(
     chain: &[Block],
     expected_tip: Option<Hash>,
 ) -> Result<(), StorageError> {
-    let path = path.as_ref();
+    let path = canonical_chain_path(path.as_ref());
     validate_consensus(chain)?;
-    with_chain_lock(path, || {
+    with_chain_lock(&path, || {
         let current_exists = path.exists();
         match (current_exists, expected_tip) {
             (true, Some(expected)) => {
-                let current = load_chain(path)?;
+                let current = load_chain(&path)?;
                 if current.last().map(Block::hash) != Some(expected) {
                     return Err(StorageError::ConcurrentUpdate);
                 }
@@ -46,7 +46,7 @@ pub fn save_chain_if_tip_matches(
             (false, None) => {}
             _ => return Err(StorageError::ConcurrentUpdate),
         }
-        write_chain_atomically(path, chain)
+        write_chain_atomically(&path, chain)
     })
 }
 
@@ -74,14 +74,19 @@ fn with_chain_lock<T>(
 fn write_chain_atomically(path: &Path, chain: &[Block]) -> Result<(), StorageError> {
     ensure_parent_directory(path)?;
     let encoded = serde_json::to_vec_pretty(chain)?;
-    let temporary_path = auxiliary_path(path, "tmp");
-    {
-        let mut temporary = File::create(&temporary_path)?;
-        temporary.write_all(&encoded)?;
-        temporary.sync_all()?;
-    }
-    fs::rename(&temporary_path, path)?;
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut temporary = NamedTempFile::new_in(parent)?;
+    temporary.write_all(&encoded)?;
+    temporary.as_file().sync_all()?;
+    temporary.persist(path).map_err(std::io::Error::from)?;
     Ok(())
+}
+
+fn canonical_chain_path(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 fn ensure_parent_directory(path: &Path) -> Result<(), StorageError> {
@@ -174,5 +179,40 @@ mod tests {
         let result = save_chain_if_tip_matches(&path, &chain(1), None);
 
         assert!(matches!(result, Err(StorageError::ConcurrentUpdate)));
+    }
+
+    #[test]
+    fn save_does_not_clobber_chain_stored_at_legacy_tmp_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("chain.json");
+        let neighboring_chain_path = directory.path().join("chain.json.tmp");
+        let neighboring_chain = chain(2);
+        save_chain(&neighboring_chain_path, &neighboring_chain).unwrap();
+
+        save_chain(&path, &chain(1)).unwrap();
+
+        assert_eq!(
+            load_chain(&neighboring_chain_path).unwrap(),
+            neighboring_chain
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_through_symlink_updates_target_without_replacing_link() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("target-chain.json");
+        let link = directory.path().join("chain-link.json");
+        save_chain(&target, &chain(2)).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        save_chain(&link, &chain(3)).unwrap();
+
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(load_chain(&target).unwrap().len(), 3);
+        assert_eq!(load_chain(&link).unwrap().len(), 3);
     }
 }
