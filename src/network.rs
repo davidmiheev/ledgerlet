@@ -126,7 +126,6 @@ pub async fn synchronize_chain(
     }
 
     let local_chain = load_chain(path)?;
-    validate_consensus_with_min_difficulty(&local_chain, minimum_difficulty)?;
     if local_chain.first().map(Block::hash) != peer_chain.first().map(Block::hash) {
         return Err(NetworkError::GenesisMismatch);
     }
@@ -236,6 +235,24 @@ mod tests {
                 ConsensusError::BelowMinimumDifficulty { .. }
             ))
         ));
+    }
+
+    #[tokio::test]
+    async fn valid_longer_peer_can_replace_local_blocks_below_sync_minimum() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("chain.json");
+        let genesis = mine_genesis(1, 1);
+        let local_low_difficulty = mine_block(&genesis, Vec::new(), 2, 0);
+        save_chain(&path, &[genesis.clone(), local_low_difficulty]).unwrap();
+
+        let peer_first = mine_block(&genesis, Vec::new(), 2, 1);
+        let peer_second = mine_block(&peer_first, Vec::new(), 3, 1);
+        let address = spawn_static_server(vec![genesis, peer_first, peer_second]).await;
+
+        let length = synchronize_chain(&address, &path, 1).await.unwrap();
+
+        assert_eq!(length, 3);
+        assert_eq!(load_chain(&path).unwrap().len(), 3);
     }
 
     #[tokio::test]
