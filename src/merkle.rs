@@ -81,10 +81,15 @@ mod tests {
 
     #[test]
     fn merkle_root_commitment_includes_transaction_count() {
-        let two = vec![transaction(1), transaction(2)];
-        let three = vec![transaction(1), transaction(2), transaction(2)];
+        let three = vec![transaction(1), transaction(2), transaction(3)];
+        let padded_equivalent = vec![
+            transaction(1),
+            transaction(2),
+            transaction(3),
+            transaction(3),
+        ];
 
-        assert_ne!(merkle_root(&two), merkle_root(&three));
+        assert_ne!(merkle_root(&three), merkle_root(&padded_equivalent));
     }
 
     #[test]
