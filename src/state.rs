@@ -7,9 +7,46 @@ use crate::auth::{validate_nonce, NonceError, TransactionAuthError};
 use crate::merkle::{merkle_root, MerkleRootError};
 use crate::types::{Account, Block, PublicKeyBytes};
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LedgerState {
     pub accounts: BTreeMap<PublicKeyBytes, Account>,
+}
+
+impl Serialize for LedgerState {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeStruct;
+
+        let mut state = serializer.serialize_struct("LedgerState", 1)?;
+        let accounts: Vec<&Account> = self.accounts.values().collect();
+        state.serialize_field("accounts", &accounts)?;
+        state.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for LedgerState {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use serde::de::Error;
+
+        #[derive(Deserialize)]
+        struct LedgerStateHelper {
+            accounts: Vec<Account>,
+        }
+
+        let helper = LedgerStateHelper::deserialize(deserializer)?;
+        let mut accounts = BTreeMap::new();
+        for account in helper.accounts {
+            if accounts.insert(account.public_key, account).is_some() {
+                return Err(D::Error::custom("duplicate account public key"));
+            }
+        }
+        Ok(Self { accounts })
+    }
 }
 
 impl LedgerState {
@@ -263,5 +300,17 @@ mod tests {
             state.apply_block(&block),
             Err(StateTransitionError::Signature(_))
         ));
+    }
+
+    #[test]
+    fn populated_state_json_round_trip_preserves_accounts() {
+        let state = LedgerState::new()
+            .with_account([1; 32], 100)
+            .with_account([2; 32], 50);
+
+        let encoded = serde_json::to_string(&state).unwrap();
+        let decoded: LedgerState = serde_json::from_str(&encoded).unwrap();
+
+        assert_eq!(decoded, state);
     }
 }
