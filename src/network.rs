@@ -42,9 +42,11 @@ pub async fn serve_chain(
     let response_permits = Arc::new(Semaphore::new(MAX_CONCURRENT_RESPONSES));
     loop {
         let (socket, _) = listener.accept().await?;
-        let Ok(permit) = response_permits.clone().try_acquire_owned() else {
-            continue;
-        };
+        let permit = response_permits
+            .clone()
+            .acquire_owned()
+            .await
+            .expect("response semaphore is never closed");
         let path = chain_path.clone();
         tokio::spawn(async move {
             let _permit = permit;
@@ -66,9 +68,11 @@ pub async fn serve_static_chain(
     let response_permits = Arc::new(Semaphore::new(MAX_CONCURRENT_RESPONSES));
     loop {
         let (socket, _) = listener.accept().await?;
-        let Ok(permit) = response_permits.clone().try_acquire_owned() else {
-            continue;
-        };
+        let permit = response_permits
+            .clone()
+            .acquire_owned()
+            .await
+            .expect("response semaphore is never closed");
         let encoded = encoded.clone();
         tokio::spawn(async move {
             let _permit = permit;
