@@ -215,6 +215,16 @@ pub fn merkle_root(transactions: &[Transaction]) -> Hash {
     level[0]
 }
 
+pub fn batch_digest(blocks: &[Block]) -> Hash {
+    let mut hasher = Sha256::new();
+    hasher.update(b"ledgerlet-batch-v1");
+    hasher.update((blocks.len() as u64).to_be_bytes());
+    for block in blocks {
+        hasher.update(block.hash());
+    }
+    hasher.finalize().into()
+}
+
 fn leaf_hash(transaction_hash: &Hash) -> Hash {
     let mut hasher = Sha256::new();
     hasher.update([0]);
@@ -363,6 +373,20 @@ mod tests {
         assert_ne!(
             merkle_root(&[first.clone(), second.clone()]),
             merkle_root(&[second, first])
+        );
+    }
+
+    #[test]
+    fn batch_digest_is_order_sensitive() {
+        let alice = signing_key(1);
+        let bob = signing_key(2);
+        let carol = signing_key(3);
+        let first = block_with_transactions(vec![signed_transfer(&alice, &bob, 30, 1)]);
+        let second = block_with_transactions(vec![signed_transfer(&alice, &carol, 10, 2)]);
+
+        assert_ne!(
+            batch_digest(&[first.clone(), second.clone()]),
+            batch_digest(&[second, first])
         );
     }
 }
