@@ -9,7 +9,7 @@ description = "A toy account-based blockchain ledger with a pure state transitio
 ed25519-dalek = { version = "2", default-features = false, features = ["alloc"] }
 serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
 serde-big-array = { version = "0.5", default-features = false }
-sha2 = { version = "0.10", default-features = false }
+sha2 = { version = "=0.10.8", default-features = false }
 
 [dev-dependencies]
 ed25519-dalek = { version = "2", features = ["rand_core"] }
