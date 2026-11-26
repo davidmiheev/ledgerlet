@@ -9,7 +9,7 @@ Part of a set of small Rust projects for learning how web3 works from the inside
 | Area | Foundations |
 | Effort | 2 weekends |
 | Route | Shortest route (core mechanisms) |
-| Status | Not started |
+| Status | In progress |
 
 ## What you build
 
