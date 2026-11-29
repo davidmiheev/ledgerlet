@@ -214,24 +214,30 @@ pub enum ApplyError {
 }
 
 pub fn merkle_root(transactions: &[Transaction]) -> Hash {
-    if transactions.is_empty() {
-        return Sha256::digest(b"ledgerlet-empty-merkle-v1").into();
-    }
-
-    let mut level: Vec<Hash> = transactions
-        .iter()
-        .map(|tx| leaf_hash(&tx.hash()))
-        .collect();
-    while level.len() > 1 {
-        let mut next = Vec::with_capacity((level.len() + 1) / 2);
-        for pair in level.chunks(2) {
-            let left = pair[0];
-            let right = pair.get(1).copied().unwrap_or(left);
-            next.push(node_hash(&left, &right));
+    let tree_root = if transactions.is_empty() {
+        Sha256::digest(b"ledgerlet-empty-merkle-v1").into()
+    } else {
+        let mut level: Vec<Hash> = transactions
+            .iter()
+            .map(|tx| leaf_hash(&tx.hash()))
+            .collect();
+        while level.len() > 1 {
+            let mut next = Vec::with_capacity((level.len() + 1) / 2);
+            for pair in level.chunks(2) {
+                let left = pair[0];
+                let right = pair.get(1).copied().unwrap_or(left);
+                next.push(node_hash(&left, &right));
+            }
+            level = next;
         }
-        level = next;
-    }
-    level[0]
+        level[0]
+    };
+
+    let mut hasher = Sha256::new();
+    hasher.update(b"ledgerlet-merkle-root-v1");
+    hasher.update((transactions.len() as u64).to_be_bytes());
+    hasher.update(tree_root);
+    hasher.finalize().into()
 }
 
 pub fn batch_digest(blocks: &[Block]) -> Hash {
@@ -432,6 +438,21 @@ mod tests {
         assert_ne!(
             merkle_root(&[first.clone(), second.clone()]),
             merkle_root(&[second, first])
+        );
+    }
+
+    #[test]
+    fn merkle_root_commits_to_transaction_count() {
+        let alice = signing_key(1);
+        let bob = signing_key(2);
+        let carol = signing_key(3);
+        let first = signed_transfer(&alice, &bob, 30, 1);
+        let second = signed_transfer(&alice, &carol, 10, 2);
+        let third = signed_transfer(&bob, &carol, 5, 1);
+
+        assert_ne!(
+            merkle_root(&[first.clone(), second.clone(), third.clone()]),
+            merkle_root(&[first, second, third.clone(), third])
         );
     }
 
