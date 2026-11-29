@@ -146,12 +146,15 @@ impl LedgerState {
             return Err(ApplyError::InvalidSignature);
         }
 
-        let Some(sender) = self.accounts.get_mut(&transaction.from) else {
+        let Some((sender_balance, sender_nonce)) = self
+            .accounts
+            .get(&transaction.from)
+            .map(|sender| (sender.balance, sender.nonce))
+        else {
             return Err(ApplyError::UnknownSender);
         };
 
-        let expected_nonce = sender
-            .nonce
+        let expected_nonce = sender_nonce
             .checked_add(1)
             .ok_or(ApplyError::NonceOverflow)?;
         if transaction.nonce != expected_nonce {
@@ -160,21 +163,37 @@ impl LedgerState {
                 actual: transaction.nonce,
             });
         }
-        if sender.balance < transaction.amount {
+        if sender_balance < transaction.amount {
             return Err(ApplyError::InsufficientBalance);
         }
 
-        sender.balance -= transaction.amount;
-        sender.nonce = expected_nonce;
+        let is_self_transfer = transaction.from == transaction.to;
+        if !is_self_transfer {
+            let recipient_balance = self
+                .accounts
+                .get(&transaction.to)
+                .map(|recipient| recipient.balance)
+                .unwrap_or(0);
+            recipient_balance
+                .checked_add(transaction.amount)
+                .ok_or(ApplyError::BalanceOverflow)?;
+        }
 
+        let sender = self
+            .accounts
+            .get_mut(&transaction.from)
+            .expect("sender exists");
+        sender.nonce = expected_nonce;
+        if is_self_transfer {
+            return Ok(());
+        }
+
+        sender.balance -= transaction.amount;
         let recipient = self
             .accounts
             .entry(transaction.to)
             .or_insert_with(|| Account::new(transaction.to, 0));
-        recipient.balance = recipient
-            .balance
-            .checked_add(transaction.amount)
-            .ok_or(ApplyError::BalanceOverflow)?;
+        recipient.balance += transaction.amount;
         Ok(())
     }
 
@@ -324,6 +343,46 @@ mod tests {
                 .balance,
             100
         );
+    }
+
+    #[test]
+    fn recipient_overflow_does_not_mutate_sender() {
+        let alice = signing_key(1);
+        let bob = signing_key(2);
+        let mut state = LedgerState::default();
+        state.accounts.insert(
+            alice.verifying_key().to_bytes(),
+            Account::new(alice.verifying_key().to_bytes(), 100),
+        );
+        state.accounts.insert(
+            bob.verifying_key().to_bytes(),
+            Account::new(bob.verifying_key().to_bytes(), u64::MAX),
+        );
+
+        let transaction = signed_transfer(&alice, &bob, 1, 1);
+        assert_eq!(
+            state.apply_transaction(&transaction),
+            Err(ApplyError::BalanceOverflow)
+        );
+        let sender = state.account(&alice.verifying_key().to_bytes()).unwrap();
+        assert_eq!(sender.balance, 100);
+        assert_eq!(sender.nonce, 0);
+    }
+
+    #[test]
+    fn self_transfer_only_advances_nonce() {
+        let alice = signing_key(1);
+        let mut state = LedgerState::default();
+        state.accounts.insert(
+            alice.verifying_key().to_bytes(),
+            Account::new(alice.verifying_key().to_bytes(), 100),
+        );
+
+        let transaction = signed_transfer(&alice, &alice, 30, 1);
+        state.apply_transaction(&transaction).unwrap();
+        let account = state.account(&alice.verifying_key().to_bytes()).unwrap();
+        assert_eq!(account.balance, 100);
+        assert_eq!(account.nonce, 1);
     }
 
     #[test]
