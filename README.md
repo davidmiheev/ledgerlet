@@ -34,6 +34,7 @@ Two nodes agree on the chain, and editing an old block makes the other node reje
 ## Notes
 
 - Keep the state transition function in its own pure module with no I/O. `zk-ledgerlet` reuses it as the proof target.
+- The default crate features build the CLI/network node. `cargo check --no-default-features` builds the `no_std` ledger core.
 
 ## Run
 

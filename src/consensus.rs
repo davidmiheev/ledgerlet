@@ -1,3 +1,5 @@
+use alloc::vec::Vec;
+
 use thiserror::Error;
 
 use crate::hashing::{initial_accounts_root, validate_parent_linkage, ChainLinkError};
@@ -229,10 +231,9 @@ mod tests {
     fn validates_genesis_accounts_and_transaction_state() {
         let alice_key = SigningKey::from_bytes(&[1; 32]);
         let alice = alice_key.verifying_key().to_bytes();
-        let mut alice_account = Account::new(alice);
-        alice_account.balance = 100;
+        let alice_account = Account::new(alice, 100);
         let genesis = mine_genesis_with_accounts(1, 0, vec![alice_account]);
-        let transaction = Transaction::sign([2; 32], 30, 0, &alice_key);
+        let transaction = Transaction::sign([2; 32], 30, 1, &alice_key);
         let first = mine_block(&genesis, vec![transaction], 2, 0);
         let chain = vec![genesis, first];
 
@@ -245,10 +246,9 @@ mod tests {
     fn rejects_unauthorized_or_unfunded_transactions() {
         let alice_key = SigningKey::from_bytes(&[1; 32]);
         let alice = alice_key.verifying_key().to_bytes();
-        let mut alice_account = Account::new(alice);
-        alice_account.balance = 10;
+        let alice_account = Account::new(alice, 10);
         let genesis = mine_genesis_with_accounts(1, 0, vec![alice_account]);
-        let transaction = Transaction::sign([2; 32], 30, 0, &alice_key);
+        let transaction = Transaction::sign([2; 32], 30, 1, &alice_key);
         let first = mine_block(&genesis, vec![transaction], 2, 0);
         let chain = vec![genesis, first];
 
@@ -263,7 +263,7 @@ mod tests {
     #[test]
     fn rejects_incorrect_initial_accounts_root() {
         let mut chain = mined_chain(1, 0);
-        chain[0].initial_accounts.push(Account::new([1; 32]));
+        chain[0].initial_accounts.push(Account::new([1; 32], 0));
 
         assert_eq!(
             validate_consensus(&chain),

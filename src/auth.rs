@@ -1,34 +1,26 @@
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
-use serde::Serialize;
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use thiserror::Error;
 
 use crate::types::{PublicKeyBytes, Transaction};
 
-#[derive(Serialize)]
-struct UnsignedTransaction<'a> {
-    from: &'a PublicKeyBytes,
-    to: &'a PublicKeyBytes,
-    amount: u64,
-    nonce: u64,
-}
-
 impl Transaction {
+    pub const SIGNING_LEN: usize = 32 + 32 + 8 + 8;
+
     pub fn signing_payload(
         from: &PublicKeyBytes,
         to: &PublicKeyBytes,
         amount: u64,
         nonce: u64,
-    ) -> Vec<u8> {
-        serde_json::to_vec(&UnsignedTransaction {
-            from,
-            to,
-            amount,
-            nonce,
-        })
-        .expect("transaction payload must serialize")
+    ) -> [u8; Self::SIGNING_LEN] {
+        let mut bytes = [0; Self::SIGNING_LEN];
+        bytes[..32].copy_from_slice(from);
+        bytes[32..64].copy_from_slice(to);
+        bytes[64..72].copy_from_slice(&amount.to_be_bytes());
+        bytes[72..80].copy_from_slice(&nonce.to_be_bytes());
+        bytes
     }
 
-    pub fn payload_bytes(&self) -> Vec<u8> {
+    pub fn signing_bytes(&self) -> [u8; Self::SIGNING_LEN] {
         Self::signing_payload(&self.from, &self.to, self.amount, self.nonce)
     }
 
@@ -41,29 +33,22 @@ impl Transaction {
             to,
             amount,
             nonce,
-            signature: signature.to_bytes().to_vec(),
+            signature: signature.to_bytes(),
         }
     }
 
     pub fn verify_signature(&self) -> Result<(), TransactionAuthError> {
-        let signature_bytes: [u8; 64] = self
-            .signature
-            .as_slice()
-            .try_into()
-            .map_err(|_| TransactionAuthError::MalformedSignature)?;
-        let signature = Signature::from_bytes(&signature_bytes);
+        let signature = Signature::from_bytes(&self.signature);
         let verifying_key = VerifyingKey::from_bytes(&self.from)
             .map_err(|_| TransactionAuthError::MalformedPublicKey)?;
         verifying_key
-            .verify(&self.payload_bytes(), &signature)
+            .verify_strict(&self.signing_bytes(), &signature)
             .map_err(|_| TransactionAuthError::InvalidSignature)
     }
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum TransactionAuthError {
-    #[error("transaction signature must be exactly 64 bytes")]
-    MalformedSignature,
     #[error("transaction sender public key is malformed")]
     MalformedPublicKey,
     #[error("transaction signature is invalid")]
@@ -98,7 +83,7 @@ mod tests {
     #[test]
     fn signed_transaction_verifies() {
         let key = signing_key(1);
-        let transaction = Transaction::sign([2; 32], 25, 0, &key);
+        let transaction = Transaction::sign([2; 32], 25, 1, &key);
 
         assert_eq!(transaction.from, key.verifying_key().to_bytes());
         assert_eq!(transaction.verify_signature(), Ok(()));
@@ -107,7 +92,7 @@ mod tests {
     #[test]
     fn tampered_transaction_does_not_verify() {
         let key = signing_key(1);
-        let mut transaction = Transaction::sign([2; 32], 25, 0, &key);
+        let mut transaction = Transaction::sign([2; 32], 25, 1, &key);
         transaction.amount += 1;
 
         assert_eq!(
@@ -117,28 +102,16 @@ mod tests {
     }
 
     #[test]
-    fn malformed_signature_is_rejected() {
+    fn nonce_must_match_expected_nonce() {
         let key = signing_key(1);
-        let mut transaction = Transaction::sign([2; 32], 25, 0, &key);
-        transaction.signature.truncate(63);
+        let transaction = Transaction::sign([2; 32], 25, 1, &key);
 
+        assert_eq!(validate_nonce(1, &transaction), Ok(()));
         assert_eq!(
-            transaction.verify_signature(),
-            Err(TransactionAuthError::MalformedSignature)
-        );
-    }
-
-    #[test]
-    fn nonce_must_match_sender_account_nonce() {
-        let key = signing_key(1);
-        let transaction = Transaction::sign([2; 32], 25, 0, &key);
-
-        assert_eq!(validate_nonce(0, &transaction), Ok(()));
-        assert_eq!(
-            validate_nonce(1, &transaction),
+            validate_nonce(2, &transaction),
             Err(NonceError::UnexpectedNonce {
-                expected: 1,
-                actual: 0,
+                expected: 2,
+                actual: 1,
             })
         );
     }

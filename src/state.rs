@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use alloc::collections::BTreeMap;
+use alloc::vec::Vec;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -55,9 +56,8 @@ impl LedgerState {
     }
 
     pub fn with_account(mut self, public_key: PublicKeyBytes, balance: u64) -> Self {
-        let mut account = Account::new(public_key);
-        account.balance = balance;
-        self.accounts.insert(public_key, account);
+        self.accounts
+            .insert(public_key, Account::new(public_key, balance));
         self
     }
 
@@ -125,7 +125,10 @@ impl LedgerState {
             .get(&transaction.from)
             .ok_or(StateTransitionError::UnknownSender)?
             .nonce;
-        validate_nonce(sender_nonce, transaction)?;
+        let expected_nonce = sender_nonce
+            .checked_add(1)
+            .ok_or(StateTransitionError::NonceOverflow)?;
+        validate_nonce(expected_nonce, transaction)?;
 
         let sender_balance = self.accounts[&transaction.from].balance;
         if sender_balance < transaction.amount {
@@ -140,31 +143,31 @@ impl LedgerState {
                 .accounts
                 .get_mut(&transaction.from)
                 .expect("sender existence checked");
-            sender.nonce = sender
-                .nonce
-                .checked_add(1)
-                .ok_or(StateTransitionError::NonceOverflow)?;
+            sender.nonce = expected_nonce;
             return Ok(());
         }
+
+        let recipient_balance = self
+            .accounts
+            .get(&transaction.to)
+            .map(|recipient| recipient.balance)
+            .unwrap_or(0);
+        recipient_balance
+            .checked_add(transaction.amount)
+            .ok_or(StateTransitionError::BalanceOverflow)?;
 
         let sender = self
             .accounts
             .get_mut(&transaction.from)
             .expect("sender existence checked");
         sender.balance -= transaction.amount;
-        sender.nonce = sender
-            .nonce
-            .checked_add(1)
-            .ok_or(StateTransitionError::NonceOverflow)?;
+        sender.nonce = expected_nonce;
 
         let recipient = self
             .accounts
             .entry(transaction.to)
-            .or_insert_with(|| Account::new(transaction.to));
-        recipient.balance = recipient
-            .balance
-            .checked_add(transaction.amount)
-            .ok_or(StateTransitionError::BalanceOverflow)?;
+            .or_insert_with(|| Account::new(transaction.to, 0));
+        recipient.balance += transaction.amount;
         Ok(())
     }
 }
@@ -215,7 +218,7 @@ mod tests {
         let alice = alice_key.verifying_key().to_bytes();
         let bob = [9; 32];
         let state = LedgerState::new().with_account(alice, 100);
-        let transaction = Transaction::sign(bob, 30, 0, &alice_key);
+        let transaction = Transaction::sign(bob, 30, 1, &alice_key);
         let block = block_with(vec![transaction]);
 
         let next = state.apply_block(&block).unwrap();
@@ -230,8 +233,8 @@ mod tests {
         let alice_key = signing_key(1);
         let alice = alice_key.verifying_key().to_bytes();
         let state = LedgerState::new().with_account(alice, 100);
-        let first = Transaction::sign([2; 32], 20, 0, &alice_key);
-        let second = Transaction::sign([3; 32], 30, 1, &alice_key);
+        let first = Transaction::sign([2; 32], 20, 1, &alice_key);
+        let second = Transaction::sign([3; 32], 30, 2, &alice_key);
         let block = block_with(vec![first, second]);
 
         let next = state.apply_block(&block).unwrap();
@@ -245,8 +248,8 @@ mod tests {
         let alice_key = signing_key(1);
         let alice = alice_key.verifying_key().to_bytes();
         let state = LedgerState::new().with_account(alice, 100);
-        let first = Transaction::sign([2; 32], 20, 0, &alice_key);
-        let second = Transaction::sign([3; 32], 30, 1, &alice_key);
+        let first = Transaction::sign([2; 32], 20, 1, &alice_key);
+        let second = Transaction::sign([3; 32], 30, 2, &alice_key);
         let chain = vec![block_with(vec![first.clone()]), block_with(vec![second])];
 
         let next = state.apply_chain(&chain).unwrap();
@@ -266,13 +269,13 @@ mod tests {
         let alice = alice_key.verifying_key().to_bytes();
         let state = LedgerState::new().with_account(alice, 10);
 
-        let bad_nonce = block_with(vec![Transaction::sign([2; 32], 1, 1, &alice_key)]);
+        let bad_nonce = block_with(vec![Transaction::sign([2; 32], 1, 2, &alice_key)]);
         assert!(matches!(
             state.apply_block(&bad_nonce),
             Err(StateTransitionError::Nonce(_))
         ));
 
-        let insufficient = block_with(vec![Transaction::sign([2; 32], 11, 0, &alice_key)]);
+        let insufficient = block_with(vec![Transaction::sign([2; 32], 11, 1, &alice_key)]);
         assert_eq!(
             state.apply_block(&insufficient),
             Err(StateTransitionError::InsufficientFunds {
@@ -281,7 +284,7 @@ mod tests {
             })
         );
 
-        let mut invalid_sig_tx = Transaction::sign([2; 32], 1, 0, &alice_key);
+        let mut invalid_sig_tx = Transaction::sign([2; 32], 1, 1, &alice_key);
         invalid_sig_tx.amount = 2;
         let invalid_sig = block_with(vec![invalid_sig_tx]);
         assert!(matches!(
@@ -295,7 +298,7 @@ mod tests {
         let alice_key = signing_key(1);
         let alice = alice_key.verifying_key().to_bytes();
         let state = LedgerState::new().with_account(alice, 100);
-        let transaction = Transaction::sign([2; 32], 30, 0, &alice_key);
+        let transaction = Transaction::sign([2; 32], 30, 1, &alice_key);
         let mut block = block_with(vec![transaction]);
         block.transactions[0].amount = 31;
         block.header.merkle_root = merkle_root(&block.transactions);

@@ -36,6 +36,7 @@ The Bitcoin whitepaper, then the validation rules in the rust-bitcoin docs.
 ## Notes
 
 - Keep the state transition function in its own pure module with no I/O. `zk-ledgerlet` reuses it as the proof target.
+- Build with default features for the CLI node. Build with `--no-default-features` for the `no_std` ledger core used as a proof target.
 
 ## Log
 

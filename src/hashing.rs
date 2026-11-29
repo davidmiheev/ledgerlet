@@ -5,10 +5,7 @@ use thiserror::Error;
 use crate::types::{Account, Block, BlockHeader, Hash, Transaction};
 
 pub fn sha256(bytes: &[u8]) -> Hash {
-    let digest = Sha256::digest(bytes);
-    let mut hash = [0; 32];
-    hash.copy_from_slice(&digest);
-    hash
+    Sha256::digest(bytes).into()
 }
 
 pub fn hash_serde<T: Serialize>(value: &T) -> Hash {
@@ -16,8 +13,18 @@ pub fn hash_serde<T: Serialize>(value: &T) -> Hash {
     sha256(&encoded)
 }
 
+impl Transaction {
+    pub fn hash(&self) -> Hash {
+        let mut hasher = Sha256::new();
+        hasher.update(b"ledgerlet-transaction-v1");
+        hasher.update(self.signing_bytes());
+        hasher.update(self.signature);
+        hasher.finalize().into()
+    }
+}
+
 pub fn hash_transaction(transaction: &Transaction) -> Hash {
-    hash_serde(transaction)
+    transaction.hash()
 }
 
 pub fn initial_accounts_root(accounts: &[Account]) -> Hash {
@@ -33,7 +40,16 @@ pub fn initial_accounts_root(accounts: &[Account]) -> Hash {
 }
 
 pub fn hash_header(header: &BlockHeader) -> Hash {
-    hash_serde(header)
+    let mut hasher = Sha256::new();
+    hasher.update(b"ledgerlet-header-v1");
+    hasher.update(header.index.to_be_bytes());
+    hasher.update(header.previous_hash);
+    hasher.update(header.merkle_root);
+    hasher.update(header.accounts_root);
+    hasher.update(header.timestamp.to_be_bytes());
+    hasher.update(header.nonce.to_be_bytes());
+    hasher.update([header.difficulty]);
+    hasher.finalize().into()
 }
 
 impl Block {

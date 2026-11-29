@@ -1,3 +1,5 @@
+use alloc::vec::Vec;
+
 use thiserror::Error;
 
 use crate::hashing::{hash_transaction, sha256};
@@ -61,7 +63,7 @@ mod tests {
             to: [seed + 1; 32],
             amount: seed as u64,
             nonce: seed as u64,
-            signature: vec![seed; 64],
+            signature: [seed; 64],
         }
     }
 

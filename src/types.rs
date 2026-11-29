@@ -1,8 +1,11 @@
+use alloc::vec::Vec;
+
 use serde::{Deserialize, Serialize};
+use serde_big_array::BigArray;
 
 pub type Hash = [u8; 32];
 pub type PublicKeyBytes = [u8; 32];
-pub type SignatureBytes = Vec<u8>;
+pub type SignatureBytes = [u8; 64];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Account {
@@ -12,10 +15,10 @@ pub struct Account {
 }
 
 impl Account {
-    pub fn new(public_key: PublicKeyBytes) -> Self {
+    pub fn new(public_key: PublicKeyBytes, balance: u64) -> Self {
         Self {
             public_key,
-            balance: 0,
+            balance,
             nonce: 0,
         }
     }
@@ -27,6 +30,7 @@ pub struct Transaction {
     pub to: PublicKeyBytes,
     pub amount: u64,
     pub nonce: u64,
+    #[serde(with = "BigArray")]
     pub signature: SignatureBytes,
 }
 
@@ -72,13 +76,13 @@ mod tests {
 
     #[test]
     fn core_types_serde_round_trip() {
-        let account = Account::new([1; 32]);
+        let account = Account::new([1; 32], 0);
         let transaction = Transaction {
             from: account.public_key,
             to: [2; 32],
             amount: 10,
             nonce: 1,
-            signature: vec![3; 64],
+            signature: [3; 64],
         };
         let mut block = Block::genesis(123, 1);
         block.transactions.push(transaction);
