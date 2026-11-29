@@ -9,7 +9,7 @@ use crate::types::{Account, Block, PublicKeyBytes};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LedgerState {
-    pub accounts: BTreeMap<PublicKeyBytes, Account>,
+    accounts: BTreeMap<PublicKeyBytes, Account>,
 }
 
 impl Serialize for LedgerState {
@@ -59,6 +59,10 @@ impl LedgerState {
         account.balance = balance;
         self.accounts.insert(public_key, account);
         self
+    }
+
+    pub fn accounts(&self) -> &BTreeMap<PublicKeyBytes, Account> {
+        &self.accounts
     }
 
     pub fn account(&self, public_key: &PublicKeyBytes) -> Option<&Account> {
