@@ -36,10 +36,13 @@ pub fn validate_chain_batch(
                 actual: block.header.previous_hash,
             });
         }
-        let expected_height = tip
-            .height
-            .checked_add(1)
-            .ok_or(ChainValidationError::HeightOverflow)?;
+        let expected_height = if tip == ChainTip::empty() && block.header.index == 0 {
+            0
+        } else {
+            tip.height
+                .checked_add(1)
+                .ok_or(ChainValidationError::HeightOverflow)?
+        };
         if block.header.index != expected_height {
             return Err(ChainValidationError::InvalidHeight {
                 expected: expected_height,
@@ -68,6 +71,17 @@ pub fn batch_digest(blocks: &[Block]) -> Hash {
 mod tests {
     use super::*;
     use crate::consensus::{mine_block, mine_genesis};
+
+    #[test]
+    fn empty_tip_accepts_a_complete_chain_from_genesis() {
+        let genesis = mine_genesis(1, 0);
+        let first = mine_block(&genesis, alloc::vec::Vec::new(), 2, 0);
+
+        let tip = validate_chain_batch(&ChainTip::empty(), &[genesis, first.clone()]).unwrap();
+
+        assert_eq!(tip.block_hash, first.hash());
+        assert_eq!(tip.height, 1);
+    }
 
     #[test]
     fn validates_batch_links_and_heights() {
