@@ -13,10 +13,10 @@ An account ledger with SHA-256 hash-linked blocks, a Merkle root per block, ed25
 - [x] Compute a Merkle root over each block's transactions.
 - [x] Sign transactions with ed25519 and verify signatures and nonces.
 - [x] Write the state transition function: apply a block to the ledger and reject invalid ones.
-- [ ] Add the longest-chain rule and a small proof of work.
-- [ ] Build the CLI node that mines blocks and keeps the chain on disk.
-- [ ] Add a second node that syncs the chain from the first over TCP.
-- [ ] Tamper test: edit an old block and confirm the other node rejects the chain.
+- [x] Add the longest-chain rule and a small proof of work.
+- [x] Build the CLI node that mines blocks and keeps the chain on disk.
+- [x] Add a second node that syncs the chain from the first over TCP.
+- [x] Tamper test: edit an old block and confirm the other node rejects the chain.
 
 ## Done when
 
@@ -36,6 +36,7 @@ The Bitcoin whitepaper, then the validation rules in the rust-bitcoin docs.
 ## Notes
 
 - Keep the state transition function in its own pure module with no I/O. `zk-ledgerlet` reuses it as the proof target.
+- Build with default features for the CLI node. Build with `--no-default-features` for the `no_std` ledger core used as a proof target.
 
 ## Log
 

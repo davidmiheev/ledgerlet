@@ -9,7 +9,7 @@ Part of a set of small Rust projects for learning how web3 works from the inside
 | Area | Foundations |
 | Effort | 2 weekends |
 | Route | Shortest route (core mechanisms) |
-| Status | In progress |
+| Status | Core implementation complete |
 
 ## What you build
 
@@ -34,6 +34,22 @@ Two nodes agree on the chain, and editing an old block makes the other node reje
 ## Notes
 
 - Keep the state transition function in its own pure module with no I/O. `zk-ledgerlet` reuses it as the proof target.
+- The default crate features build the CLI/network node. `cargo check --no-default-features` builds the `no_std` ledger core.
+
+## Run
+
+```sh
+cargo run -- init --chain node1.json --difficulty 8
+cargo run -- mine --chain node1.json --count 2 --difficulty 8
+cargo run -- serve --chain node1.json --listen 127.0.0.1:9000
+```
+
+In another shell:
+
+```sh
+cargo run -- sync --chain node2.json --peer 127.0.0.1:9000
+cargo run -- validate --chain node2.json
+```
 
 ## Plan
 
