@@ -202,6 +202,58 @@ impl LedgerState {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChainTip {
+    pub block_hash: Hash,
+    pub height: u64,
+}
+
+impl ChainTip {
+    pub fn empty() -> Self {
+        Self {
+            block_hash: [0; 32],
+            height: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChainValidationError {
+    InvalidParent { expected: Hash, actual: Hash },
+    InvalidHeight { expected: u64, actual: u64 },
+    HeightOverflow,
+}
+
+pub fn validate_chain_batch(
+    initial_tip: &ChainTip,
+    blocks: &[Block],
+) -> Result<ChainTip, ChainValidationError> {
+    let mut tip = *initial_tip;
+    for block in blocks {
+        if block.header.parent_hash != tip.block_hash {
+            return Err(ChainValidationError::InvalidParent {
+                expected: tip.block_hash,
+                actual: block.header.parent_hash,
+            });
+        }
+        let expected_height = tip
+            .height
+            .checked_add(1)
+            .ok_or(ChainValidationError::HeightOverflow)?;
+        if block.header.height != expected_height {
+            return Err(ChainValidationError::InvalidHeight {
+                expected: expected_height,
+                actual: block.header.height,
+            });
+        }
+        tip = ChainTip {
+            block_hash: block.hash(),
+            height: block.header.height,
+        };
+    }
+    Ok(tip)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ApplyError {
     InvalidMerkleRoot,
@@ -409,6 +461,59 @@ mod tests {
                 expected: 1,
                 actual: 2
             })
+        );
+    }
+
+    #[test]
+    fn validates_chain_batch_links() {
+        let first = Block::new([0; 32], 1, 1, vec![]);
+        let second = Block::new(first.hash(), 2, 2, vec![]);
+
+        let tip = validate_chain_batch(&ChainTip::empty(), &[first, second.clone()]).unwrap();
+
+        assert_eq!(tip.block_hash, second.hash());
+        assert_eq!(tip.height, 2);
+    }
+
+    #[test]
+    fn rejects_chain_batch_with_wrong_parent() {
+        let first = Block::new([0; 32], 1, 1, vec![]);
+        let second = Block::new([9; 32], 2, 2, vec![]);
+
+        assert_eq!(
+            validate_chain_batch(&ChainTip::empty(), &[first.clone(), second]),
+            Err(ChainValidationError::InvalidParent {
+                expected: first.hash(),
+                actual: [9; 32],
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_chain_batch_with_wrong_height() {
+        let first = Block::new([0; 32], 1, 1, vec![]);
+        let second = Block::new(first.hash(), 3, 2, vec![]);
+
+        assert_eq!(
+            validate_chain_batch(&ChainTip::empty(), &[first, second]),
+            Err(ChainValidationError::InvalidHeight {
+                expected: 2,
+                actual: 3,
+            })
+        );
+    }
+
+    #[test]
+    fn rejects_chain_height_overflow() {
+        let initial = ChainTip {
+            block_hash: [1; 32],
+            height: u64::MAX,
+        };
+        let block = Block::new([1; 32], 0, 1, vec![]);
+
+        assert_eq!(
+            validate_chain_batch(&initial, &[block]),
+            Err(ChainValidationError::HeightOverflow)
         );
     }
 
