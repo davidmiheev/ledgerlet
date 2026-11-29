@@ -6,34 +6,43 @@ use crate::hashing::{hash_transaction, sha256};
 use crate::types::{Block, Hash, Transaction};
 
 pub fn merkle_root(transactions: &[Transaction]) -> Hash {
-    if transactions.is_empty() {
-        return [0; 32];
-    }
-
-    let mut level: Vec<Hash> = transactions
-        .iter()
-        .map(|transaction| {
-            let mut preimage = b"ledgerlet:leaf:".to_vec();
-            preimage.extend_from_slice(&hash_transaction(transaction));
-            sha256(&preimage)
-        })
-        .collect();
-    while level.len() > 1 {
-        let mut next = Vec::with_capacity(level.len().div_ceil(2));
-        for pair in level.chunks(2) {
-            let left = pair[0];
-            let right = *pair.get(1).unwrap_or(&left);
-            let mut preimage = b"ledgerlet:node:".to_vec();
-            preimage.extend_from_slice(&left);
-            preimage.extend_from_slice(&right);
-            next.push(sha256(&preimage));
+    let tree_root = if transactions.is_empty() {
+        sha256(b"ledgerlet-empty-merkle-v1")
+    } else {
+        let mut level: Vec<Hash> = transactions
+            .iter()
+            .map(|transaction| leaf_hash(&hash_transaction(transaction)))
+            .collect();
+        while level.len() > 1 {
+            let mut next = Vec::with_capacity(level.len().div_ceil(2));
+            for pair in level.chunks(2) {
+                let left = pair[0];
+                let right = *pair.get(1).unwrap_or(&left);
+                next.push(node_hash(&left, &right));
+            }
+            level = next;
         }
-        level = next;
-    }
+        level[0]
+    };
 
-    let mut preimage = b"ledgerlet:root:".to_vec();
+    let mut preimage = b"ledgerlet-merkle-root-v1".to_vec();
     preimage.extend_from_slice(&(transactions.len() as u64).to_be_bytes());
-    preimage.extend_from_slice(&level[0]);
+    preimage.extend_from_slice(&tree_root);
+    sha256(&preimage)
+}
+
+fn leaf_hash(transaction_hash: &Hash) -> Hash {
+    let mut preimage = Vec::with_capacity(33);
+    preimage.push(0);
+    preimage.extend_from_slice(transaction_hash);
+    sha256(&preimage)
+}
+
+fn node_hash(left: &Hash, right: &Hash) -> Hash {
+    let mut preimage = Vec::with_capacity(65);
+    preimage.push(1);
+    preimage.extend_from_slice(left);
+    preimage.extend_from_slice(right);
     sha256(&preimage)
 }
 
@@ -68,8 +77,14 @@ mod tests {
     }
 
     #[test]
-    fn empty_merkle_root_is_zero() {
-        assert_eq!(merkle_root(&[]), [0; 32]);
+    fn empty_merkle_root_matches_proof_core_commitment() {
+        assert_eq!(
+            merkle_root(&[]),
+            [
+                165, 98, 66, 60, 237, 24, 53, 31, 90, 105, 49, 102, 140, 103, 127, 249, 81, 101,
+                20, 219, 84, 2, 207, 243, 166, 38, 109, 225, 191, 17, 226, 186
+            ]
+        );
     }
 
     #[test]

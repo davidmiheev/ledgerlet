@@ -3,6 +3,8 @@ use alloc::vec::Vec;
 use serde::{Deserialize, Serialize};
 use serde_big_array::BigArray;
 
+use crate::merkle::merkle_root;
+
 pub type Hash = [u8; 32];
 pub type PublicKeyBytes = [u8; 32];
 pub type SignatureBytes = [u8; 64];
@@ -58,7 +60,7 @@ impl Block {
             header: BlockHeader {
                 index: 0,
                 previous_hash: [0; 32],
-                merkle_root: [0; 32],
+                merkle_root: merkle_root(&[]),
                 accounts_root: [0; 32],
                 timestamp,
                 nonce: 0,
